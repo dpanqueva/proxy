@@ -36,7 +36,7 @@ public class ProxyController {
         statisticsService.registerRequest(request.getRemoteAddr(), path);
 
         // Construir URL destino
-        URI targetUrl = new URI("https://api.mercadolibre.com/" + path);
+        URI targetUrl = new URI("https://pokeapi.co/api/v2/pokemon-species/" + path);
 
         // Forward la solicitud
         RequestEntity<?> requestEntity = RequestEntity

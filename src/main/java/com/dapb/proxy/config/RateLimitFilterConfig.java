@@ -1,9 +1,5 @@
 package com.dapb.proxy.config;
 
-import io.github.bucket4j.Bucket;
-import io.github.bucket4j.BucketConfiguration;
-import io.github.bucket4j.ConsumptionProbe;
-import io.github.bucket4j.distributed.proxy.ProxyManager;
 import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -12,38 +8,37 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.util.function.Supplier;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class RateLimitFilterConfig implements Filter {
 
-    private final ProxyManager<String> proxyManager;
-    private final Supplier<BucketConfiguration> bucketConfiguration;
-
-    public RateLimitFilterConfig(ProxyManager<String> proxyManager, Supplier<BucketConfiguration> bucketConfiguration) {
-        this.proxyManager = proxyManager;
-        this.bucketConfiguration = bucketConfiguration;
-    }
+    private final Map<String, AtomicInteger> requestCount = new java.util.concurrent.ConcurrentHashMap<>();
+    private final int MAX_REQUESTS = 5;
+    private final long TIME_WINDOW = 60000;
+    private long windowStart = System.currentTimeMillis();
 
     @Override
-    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
-        HttpServletRequest httpRequest = (HttpServletRequest) request;
-        String key = httpRequest.getRemoteAddr();
+    public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain filterChain) throws IOException, ServletException {
+        String clientIp = ((HttpServletRequest) servletRequest).getRemoteAddr();
+        long currentTime = System.currentTimeMillis();
 
-        Bucket bucket = proxyManager.builder()
-                .build(key, bucketConfiguration);
-
-        ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
-
-        if (probe.isConsumed()) {
-            chain.doFilter(request, response);
-        } else {
-            HttpServletResponse httpResponse = (HttpServletResponse) response;
-            httpResponse.setHeader("X-RateLimit-Retry-After-Milliseconds",
-                    String.valueOf(probe.getNanosToWaitForRefill() / 1_000_000));
-            httpResponse.sendError(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE,
-                    "Límite de solicitudes excedido");
+        if (currentTime - windowStart >= TIME_WINDOW) {
+            windowStart = currentTime;
+            requestCount.clear();
         }
+
+        requestCount.putIfAbsent(clientIp, new AtomicInteger(0));
+        int currentCount = requestCount.get(clientIp).incrementAndGet();
+
+        if (currentCount > MAX_REQUESTS) {
+            ((HttpServletResponse) servletResponse).setStatus(429);
+            servletResponse.getWriter().write("Too many requests");
+            return;
+        }
+
+        filterChain.doFilter(servletRequest, servletResponse);
     }
 }
